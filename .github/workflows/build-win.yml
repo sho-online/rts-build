@@ -114,21 +114,20 @@ jobs:
               $ff = "C:\ProgramData\chocolatey\bin\ffmpeg.exe"
             }
             "ffmpeg: $ff"
-            & $ff -y -f gdigrab -framerate 20 -t 10 -i desktop -vf "crop=${w}:${h}:$($r.Left):$($r.Top)" -pix_fmt yuv420p -movflags +faststart out\game.mp4 2>&1 | Select-Object -Last 4
+            # 40 لقطة على ١٠ ثواني (كل ٢٥٠ مللي) وبعدين نحوّلها فيديو — أضمن من تسجيل مباشر
+            New-Item -ItemType Directory -Force -Path out\frames | Out-Null
+            for ($i=0; $i -lt 40; $i++) {
+              $bm = New-Object System.Drawing.Bitmap $w, $h
+              $gg = [System.Drawing.Graphics]::FromImage($bm)
+              $gg.CopyFromScreen($r.Left, $r.Top, 0, 0, (New-Object System.Drawing.Size $w, $h))
+              $bm.Save((Join-Path $PWD ("out\frames\f{0:D2}.png" -f $i)), [System.Drawing.Imaging.ImageFormat]::Png)
+              $bm.Dispose(); $gg.Dispose()
+              Start-Sleep -Milliseconds 250
+            }
+            "frames: " + (Get-ChildItem out\frames).Count
+            & $ff -y -framerate 4 -i out\frames\f%02d.png -c:v mpeg4 -q:v 4 -pix_fmt yuv420p -movflags +faststart out\game.mp4 2>&1 | Select-Object -Last 3
             $vsz = 0; if (Test-Path out\game.mp4) { $vsz = (Get-Item out\game.mp4).Length }
             "video bytes: $vsz"
-            if ($vsz -lt 5000) {
-              "video failed — capturing 12 frames instead"
-              New-Item -ItemType Directory -Force -Path out\frames | Out-Null
-              for ($i=0; $i -lt 12; $i++) {
-                $bm = New-Object System.Drawing.Bitmap $w, $h
-                $gg = [System.Drawing.Graphics]::FromImage($bm)
-                $gg.CopyFromScreen($r.Left, $r.Top, 0, 0, (New-Object System.Drawing.Size $w, $h))
-                $bm.Save((Join-Path $PWD ("out\frames\f{0:D2}.png" -f $i)), [System.Drawing.Imaging.ImageFormat]::Png)
-                Start-Sleep -Milliseconds 800
-              }
-              "frames: " + (Get-ChildItem out\frames).Count
-            }
             Start-Sleep -Seconds 1
             if (-not $p.HasExited) { try { Stop-Process -Id $p.Id -Force } catch {} }
           } else { "NO WINDOW FOR VIDEO" }

@@ -105,7 +105,8 @@ jobs:
             $r = New-Object W2+RECT
             [W2]::GetWindowRect($proc.MainWindowHandle, [ref]$r) | Out-Null
             $w = $r.Right - $r.Left; $h = $r.Bottom - $r.Top
-            "video rect: $($r.Left),$($r.Top) ${w}x${h}"
+            $w = $w - ($w % 2); $h = $h - ($h % 2)
+            "video rect: $($r.Left),$($r.Top) ${w}x${h} (even)"
             $ff = (Get-Command ffmpeg -ErrorAction SilentlyContinue).Source
             if (-not $ff) {
               "ffmpeg not on PATH — installing"
@@ -114,7 +115,9 @@ jobs:
             }
             "ffmpeg: $ff"
             & $ff -y -f gdigrab -framerate 20 -t 10 -i desktop -vf "crop=${w}:${h}:$($r.Left):$($r.Top)" -pix_fmt yuv420p -movflags +faststart out\game.mp4 2>&1 | Select-Object -Last 4
-            if (Test-Path out\game.mp4) { "video: " + (Get-Item out\game.mp4).Length + " bytes" } else {
+            $vsz = 0; if (Test-Path out\game.mp4) { $vsz = (Get-Item out\game.mp4).Length }
+            "video bytes: $vsz"
+            if ($vsz -lt 5000) {
               "video failed — capturing 12 frames instead"
               New-Item -ItemType Directory -Force -Path out\frames | Out-Null
               for ($i=0; $i -lt 12; $i++) {

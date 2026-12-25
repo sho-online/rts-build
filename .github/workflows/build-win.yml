@@ -106,8 +106,26 @@ jobs:
             [W2]::GetWindowRect($proc.MainWindowHandle, [ref]$r) | Out-Null
             $w = $r.Right - $r.Left; $h = $r.Bottom - $r.Top
             "video rect: $($r.Left),$($r.Top) ${w}x${h}"
-            ffmpeg -y -f gdigrab -framerate 20 -t 10 -i desktop -vf "crop=${w}:${h}:$($r.Left):$($r.Top)" -pix_fmt yuv420p -movflags +faststart out\game.mp4 2>&1 | Select-Object -Last 6
-            "video: " + (Get-Item out\game.mp4).Length + " bytes"
+            $ff = (Get-Command ffmpeg -ErrorAction SilentlyContinue).Source
+            if (-not $ff) {
+              "ffmpeg not on PATH — installing"
+              choco install ffmpeg -y --no-progress | Select-Object -Last 3
+              $ff = "C:\ProgramData\chocolatey\bin\ffmpeg.exe"
+            }
+            "ffmpeg: $ff"
+            & $ff -y -f gdigrab -framerate 20 -t 10 -i desktop -vf "crop=${w}:${h}:$($r.Left):$($r.Top)" -pix_fmt yuv420p -movflags +faststart out\game.mp4 2>&1 | Select-Object -Last 4
+            if (Test-Path out\game.mp4) { "video: " + (Get-Item out\game.mp4).Length + " bytes" } else {
+              "video failed — capturing 12 frames instead"
+              New-Item -ItemType Directory -Force -Path out\frames | Out-Null
+              for ($i=0; $i -lt 12; $i++) {
+                $bm = New-Object System.Drawing.Bitmap $w, $h
+                $gg = [System.Drawing.Graphics]::FromImage($bm)
+                $gg.CopyFromScreen($r.Left, $r.Top, 0, 0, (New-Object System.Drawing.Size $w, $h))
+                $bm.Save((Join-Path $PWD ("out\frames\f{0:D2}.png" -f $i)), [System.Drawing.Imaging.ImageFormat]::Png)
+                Start-Sleep -Milliseconds 800
+              }
+              "frames: " + (Get-ChildItem out\frames).Count
+            }
             Start-Sleep -Seconds 1
             if (-not $p.HasExited) { try { Stop-Process -Id $p.Id -Force } catch {} }
           } else { "NO WINDOW FOR VIDEO" }
@@ -122,4 +140,5 @@ jobs:
             out/shot2.png
             out/shot_full.png
             out/game.mp4
+            out/frames/*.png
           if-no-files-found: warn

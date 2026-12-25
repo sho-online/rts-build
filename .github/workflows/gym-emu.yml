@@ -11,10 +11,8 @@ jobs:
         run: |
           mkdir -p dist
           curl -sL -H "Authorization: token ${{ secrets.SRC_TOKEN }}" -H "Accept: application/octet-stream" \
-            -o dist/app.apk https://api.github.com/repos/sho-online/rts-game/releases/assets/942360791
-          curl -sL -H "Authorization: token ${{ secrets.SRC_TOKEN }}" -H "Accept: application/octet-stream" \
-            -o dist/app101.apk https://api.github.com/repos/sho-online/rts-game/releases/assets/942335970
-          ls -l dist/
+            -o dist/app.apk https://api.github.com/repos/sho-online/rts-game/releases/assets/942411803
+                    ls -l dist/
           ls -l dist/app.apk
           SZ=$(stat -c %s dist/app.apk)
           echo "size=$SZ"
@@ -43,7 +41,7 @@ jobs:
             echo "=== boot"; for i in $(seq 1 60); do b=$(adb shell getprop sys.boot_completed 2>/dev/null | tr -d '\r'); [ "$b" = "1" ] && { echo "booted"; break; }; sleep 10; done
             echo "=== install handled by gym3.py"
             echo "=== packages"; adb shell pm list packages | grep -i -E "gym|sho" || echo "none"
-            python3 tools/gym3.py > gym.log 2>&1
+            python3 tools/gym4.py > gym.log 2>&1
             echo "=== crash"; adb logcat -d -b crash | tail -40
             echo "=== app log"; adb logcat -d -v time | grep -iE "gymfit|AndroidRuntime|chromium|WebView" | tail -80 > app.log; tail -40 app.log
       - uses: actions/upload-artifact@v4

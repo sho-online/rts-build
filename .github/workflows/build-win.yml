@@ -1,0 +1,68 @@
+name: build-win
+on:
+  workflow_dispatch:
+jobs:
+  win:
+    runs-on: windows-latest
+    timeout-minutes: 25
+    steps:
+      - name: checkout private source
+        uses: actions/checkout@v4
+        with:
+          repository: sho-online/rts-game
+          token: ${{ secrets.SRC_TOKEN }}
+          path: src
+          persist-credentials: false
+      - name: show source tree
+        shell: pwsh
+        run: |
+          "files:"
+          Get-ChildItem -Recurse -File src | Select-Object -First 40 | ForEach-Object { "{0}  {1}" -f $_.Length, $_.FullName }
+          "has_cargo: " + (Test-Path src/Cargo.toml)
+      - name: build
+        shell: pwsh
+        run: |
+          if (Test-Path src/Cargo.toml) {
+            Push-Location src
+            cargo build --release
+            $code = $LASTEXITCODE
+            Pop-Location
+            "cargo exit: $code"
+          } else {
+            "no Cargo.toml yet — source repo still empty, build skipped"
+          }
+      - name: run exe and screenshot
+        shell: pwsh
+        run: |
+          New-Item -ItemType Directory -Force -Path out | Out-Null
+          $exe = Get-ChildItem -Recurse -File src -Filter *.exe -ErrorAction SilentlyContinue |
+                 Where-Object { $_.FullName -match '\\release\\' } | Select-Object -First 1
+          Add-Type -AssemblyName System.Windows.Forms
+          Add-Type -AssemblyName System.Drawing
+          if ($exe) {
+            "running: " + $exe.FullName
+            Copy-Item $exe.FullName out\game.exe
+            $p = Start-Process -FilePath $exe.FullName -PassThru
+            Start-Sleep -Seconds 4
+            "pid: " + $p.Id + " exited: " + $p.HasExited
+          } else {
+            "no exe found — capturing desktop only"
+            Start-Process notepad
+            Start-Sleep -Seconds 3
+          }
+          $b = [System.Windows.Forms.Screen]::PrimaryScreen.Bounds
+          $bmp = New-Object System.Drawing.Bitmap $b.Width, $b.Height
+          $g = [System.Drawing.Graphics]::FromImage($bmp)
+          $g.CopyFromScreen($b.Location, [System.Drawing.Point]::Empty, $b.Size)
+          $bmp.Save((Join-Path $PWD 'out\shot.png'), [System.Drawing.Imaging.ImageFormat]::Png)
+          "shot: " + (Get-Item out\shot.png).Length + " bytes"
+          if ($exe) { try { Stop-Process -Id $p.Id -Force } catch {} }
+          Stop-Process -Name notepad -ErrorAction SilentlyContinue
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: win-build
+          path: |
+            out/game.exe
+            out/shot.png
+          if-no-files-found: warn

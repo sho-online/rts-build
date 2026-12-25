@@ -4,7 +4,7 @@ on:
 jobs:
   win:
     runs-on: windows-latest
-    timeout-minutes: 25
+    timeout-minutes: 30
     steps:
       - name: checkout private source
         uses: actions/checkout@v4
@@ -13,56 +13,47 @@ jobs:
           token: ${{ secrets.SRC_TOKEN }}
           path: src
           persist-credentials: false
-      - name: show source tree
-        shell: pwsh
-        run: |
-          "files:"
-          Get-ChildItem -Recurse -File src | Select-Object -First 40 | ForEach-Object { "{0}  {1}" -f $_.Length, $_.FullName }
-          "has_cargo: " + (Test-Path src/Cargo.toml)
       - name: build
         shell: pwsh
         run: |
-          if (Test-Path src/Cargo.toml) {
-            Push-Location src
-            cargo build --release
-            $code = $LASTEXITCODE
-            Pop-Location
-            "cargo exit: $code"
-          } else {
-            "no Cargo.toml yet — source repo still empty, build skipped"
-          }
-      - name: run exe and screenshot
+          Push-Location src
+          cargo build --release
+          "cargo exit: $LASTEXITCODE"
+          if ($LASTEXITCODE -ne 0) { Pop-Location; exit 1 }
+          Pop-Location
+          Get-ChildItem -Recurse -File src\target\release -Filter *.exe | ForEach-Object { "{0}  {1}" -f $_.Length, $_.FullName }
+      - name: run exe --demo and screenshot
         shell: pwsh
         run: |
           New-Item -ItemType Directory -Force -Path out | Out-Null
-          $exe = Get-ChildItem -Recurse -File src -Filter *.exe -ErrorAction SilentlyContinue |
-                 Where-Object { $_.FullName -match '\\release\\' } | Select-Object -First 1
+          $exe = Get-ChildItem -Recurse -File src\target\release -Filter wahat.exe | Select-Object -First 1
+          if (-not $exe) { "NO EXE"; exit 1 }
+          "exe: " + $exe.FullName + " (" + $exe.Length + " bytes)"
+          Copy-Item $exe.FullName out\wahat.exe -Force
+          $wd = (Resolve-Path src).Path
+          $p = Start-Process -FilePath $exe.FullName -ArgumentList '--demo' -WorkingDirectory $wd -PassThru -WindowStyle Normal
+          Start-Sleep -Seconds 6
+          "pid: " + $p.Id + "  hasExited: " + $p.HasExited
           Add-Type -AssemblyName System.Windows.Forms
           Add-Type -AssemblyName System.Drawing
-          if ($exe) {
-            "running: " + $exe.FullName
-            Copy-Item $exe.FullName out\game.exe
-            $p = Start-Process -FilePath $exe.FullName -PassThru
-            Start-Sleep -Seconds 4
-            "pid: " + $p.Id + " exited: " + $p.HasExited
-          } else {
-            "no exe found — capturing desktop only"
-            Start-Process notepad
-            Start-Sleep -Seconds 3
-          }
           $b = [System.Windows.Forms.Screen]::PrimaryScreen.Bounds
           $bmp = New-Object System.Drawing.Bitmap $b.Width, $b.Height
           $g = [System.Drawing.Graphics]::FromImage($bmp)
           $g.CopyFromScreen($b.Location, [System.Drawing.Point]::Empty, $b.Size)
           $bmp.Save((Join-Path $PWD 'out\shot.png'), [System.Drawing.Imaging.ImageFormat]::Png)
-          "shot: " + (Get-Item out\shot.png).Length + " bytes"
-          if ($exe) { try { Stop-Process -Id $p.Id -Force } catch {} }
-          Stop-Process -Name notepad -ErrorAction SilentlyContinue
+          "shot: " + (Get-Item out\shot.png).Length + " bytes  screen " + $b.Width + "x" + $b.Height
+          Start-Sleep -Seconds 2
+          if (-not $p.HasExited) { try { Stop-Process -Id $p.Id -Force } catch {} }
+      - name: windows list
+        if: always()
+        shell: pwsh
+        run: |
+          Get-Process | Where-Object { $_.MainWindowTitle } | Select-Object Id, ProcessName, MainWindowTitle | Format-Table -AutoSize
       - uses: actions/upload-artifact@v4
         if: always()
         with:
           name: win-build
           path: |
-            out/game.exe
+            out/wahat.exe
             out/shot.png
           if-no-files-found: warn

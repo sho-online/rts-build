@@ -18,11 +18,12 @@ jobs:
         run: |
           Push-Location src
           cargo build --release
-          "cargo exit: $LASTEXITCODE"
-          if ($LASTEXITCODE -ne 0) { Pop-Location; exit 1 }
+          $code = $LASTEXITCODE
           Pop-Location
+          "cargo exit: $code"
+          if ($code -ne 0) { exit 1 }
           Get-ChildItem -Recurse -File src\target\release -Filter *.exe | ForEach-Object { "{0}  {1}" -f $_.Length, $_.FullName }
-      - name: run exe --demo and screenshot
+      - name: run exe --demo and capture its window
         shell: pwsh
         run: |
           New-Item -ItemType Directory -Force -Path out | Out-Null
@@ -32,23 +33,52 @@ jobs:
           Copy-Item $exe.FullName out\wahat.exe -Force
           $wd = (Resolve-Path src).Path
           $p = Start-Process -FilePath $exe.FullName -ArgumentList '--demo' -WorkingDirectory $wd -PassThru -WindowStyle Normal
-          Start-Sleep -Seconds 6
+          Start-Sleep -Seconds 4
           "pid: " + $p.Id + "  hasExited: " + $p.HasExited
+
           Add-Type -AssemblyName System.Windows.Forms
           Add-Type -AssemblyName System.Drawing
+          Add-Type @"
+          using System;
+          using System.Runtime.InteropServices;
+          public class W {
+            [DllImport("user32.dll")] public static extern bool SetForegroundWindow(IntPtr h);
+            [DllImport("user32.dll")] public static extern bool ShowWindow(IntPtr h, int c);
+            [DllImport("user32.dll")] public static extern bool GetWindowRect(IntPtr h, out RECT r);
+            public struct RECT { public int Left, Top, Right, Bottom; }
+          }
+          "@
+          $proc = Get-Process | Where-Object { $_.MainWindowTitle -like '*RTS*' } | Select-Object -First 1
+          "window: " + ($proc.MainWindowTitle) + " hwnd=" + $proc.MainWindowHandle
+          if ($proc) {
+            [W]::ShowWindow($proc.MainWindowHandle, 9) | Out-Null
+            [W]::SetForegroundWindow($proc.MainWindowHandle) | Out-Null
+            Start-Sleep -Milliseconds 900
+            $r = New-Object W+RECT
+            [W]::GetWindowRect($proc.MainWindowHandle, [ref]$r) | Out-Null
+            $w = $r.Right - $r.Left; $h = $r.Bottom - $r.Top
+            "rect: $($r.Left),$($r.Top) ${w}x${h}"
+            $bmp = New-Object System.Drawing.Bitmap $w, $h
+            $g = [System.Drawing.Graphics]::FromImage($bmp)
+            $g.CopyFromScreen($r.Left, $r.Top, 0, 0, (New-Object System.Drawing.Size $w, $h))
+            $bmp.Save((Join-Path $PWD 'out\shot.png'), [System.Drawing.Imaging.ImageFormat]::Png)
+            "shot: " + (Get-Item out\shot.png).Length + " bytes"
+            Start-Sleep -Seconds 3
+            $bmp2 = New-Object System.Drawing.Bitmap $w, $h
+            $g2 = [System.Drawing.Graphics]::FromImage($bmp2)
+            $g2.CopyFromScreen($r.Left, $r.Top, 0, 0, (New-Object System.Drawing.Size $w, $h))
+            $bmp2.Save((Join-Path $PWD 'out\shot2.png'), [System.Drawing.Imaging.ImageFormat]::Png)
+            "shot2: " + (Get-Item out\shot2.png).Length + " bytes"
+          } else {
+            "NO WINDOW FOUND"
+          }
           $b = [System.Windows.Forms.Screen]::PrimaryScreen.Bounds
-          $bmp = New-Object System.Drawing.Bitmap $b.Width, $b.Height
-          $g = [System.Drawing.Graphics]::FromImage($bmp)
-          $g.CopyFromScreen($b.Location, [System.Drawing.Point]::Empty, $b.Size)
-          $bmp.Save((Join-Path $PWD 'out\shot.png'), [System.Drawing.Imaging.ImageFormat]::Png)
-          "shot: " + (Get-Item out\shot.png).Length + " bytes  screen " + $b.Width + "x" + $b.Height
-          Start-Sleep -Seconds 2
+          $full = New-Object System.Drawing.Bitmap $b.Width, $b.Height
+          $gf = [System.Drawing.Graphics]::FromImage($full)
+          $gf.CopyFromScreen($b.Location, [System.Drawing.Point]::Empty, $b.Size)
+          $full.Save((Join-Path $PWD 'out\shot_full.png'), [System.Drawing.Imaging.ImageFormat]::Png)
+          "full: " + (Get-Item out\shot_full.png).Length + " bytes"
           if (-not $p.HasExited) { try { Stop-Process -Id $p.Id -Force } catch {} }
-      - name: windows list
-        if: always()
-        shell: pwsh
-        run: |
-          Get-Process | Where-Object { $_.MainWindowTitle } | Select-Object Id, ProcessName, MainWindowTitle | Format-Table -AutoSize
       - uses: actions/upload-artifact@v4
         if: always()
         with:
@@ -56,4 +86,6 @@ jobs:
           path: |
             out/wahat.exe
             out/shot.png
+            out/shot2.png
+            out/shot_full.png
           if-no-files-found: warn

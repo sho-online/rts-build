@@ -79,6 +79,39 @@ jobs:
           $full.Save((Join-Path $PWD 'out\shot_full.png'), [System.Drawing.Imaging.ImageFormat]::Png)
           "full: " + (Get-Item out\shot_full.png).Length + " bytes"
           if (-not $p.HasExited) { try { Stop-Process -Id $p.Id -Force } catch {} }
+      - name: record 10s video of the game window
+        shell: pwsh
+        run: |
+          New-Item -ItemType Directory -Force -Path out | Out-Null
+          $exe = Get-ChildItem -Recurse -File src\target\release -Filter wahat.exe | Select-Object -First 1
+          $wd = (Resolve-Path src).Path
+          $p = Start-Process -FilePath $exe.FullName -ArgumentList '--demo' -WorkingDirectory $wd -PassThru -WindowStyle Normal
+          Start-Sleep -Seconds 3
+          Add-Type @"
+          using System;
+          using System.Runtime.InteropServices;
+          public class W2 {
+            [DllImport("user32.dll")] public static extern bool SetForegroundWindow(IntPtr h);
+            [DllImport("user32.dll")] public static extern bool ShowWindow(IntPtr h, int c);
+            [DllImport("user32.dll")] public static extern bool GetWindowRect(IntPtr h, out RECT r);
+            public struct RECT { public int Left, Top, Right, Bottom; }
+          }
+          "@
+          $proc = Get-Process | Where-Object { $_.MainWindowTitle -like '*RTS*' } | Select-Object -First 1
+          if ($proc) {
+            [W2]::ShowWindow($proc.MainWindowHandle, 9) | Out-Null
+            [W2]::SetForegroundWindow($proc.MainWindowHandle) | Out-Null
+            Start-Sleep -Milliseconds 800
+            $r = New-Object W2+RECT
+            [W2]::GetWindowRect($proc.MainWindowHandle, [ref]$r) | Out-Null
+            $w = $r.Right - $r.Left; $h = $r.Bottom - $r.Top
+            "video rect: $($r.Left),$($r.Top) ${w}x${h}"
+            ffmpeg -y -f gdigrab -framerate 20 -t 10 -i desktop -vf "crop=${w}:${h}:$($r.Left):$($r.Top)" -pix_fmt yuv420p -movflags +faststart out\game.mp4 2>&1 | Select-Object -Last 6
+            "video: " + (Get-Item out\game.mp4).Length + " bytes"
+            Start-Sleep -Seconds 1
+            if (-not $p.HasExited) { try { Stop-Process -Id $p.Id -Force } catch {} }
+          } else { "NO WINDOW FOR VIDEO" }
+
       - uses: actions/upload-artifact@v4
         if: always()
         with:
@@ -88,4 +121,5 @@ jobs:
             out/shot.png
             out/shot2.png
             out/shot_full.png
+            out/game.mp4
           if-no-files-found: warn

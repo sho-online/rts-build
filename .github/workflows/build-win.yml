@@ -79,58 +79,53 @@ jobs:
           $full.Save((Join-Path $PWD 'out\shot_full.png'), [System.Drawing.Imaging.ImageFormat]::Png)
           "full: " + (Get-Item out\shot_full.png).Length + " bytes"
           if (-not $p.HasExited) { try { Stop-Process -Id $p.Id -Force } catch {} }
-      - name: record 10s video of the game window
+      - name: record 10s video at 60 fps from the renderer frames
         shell: pwsh
         run: |
           New-Item -ItemType Directory -Force -Path out | Out-Null
           $exe = Get-ChildItem -Recurse -File src\target\release -Filter wahat.exe | Select-Object -First 1
           $wd = (Resolve-Path src).Path
-          $p = Start-Process -FilePath $exe.FullName -ArgumentList '--demo' -WorkingDirectory $wd -PassThru -WindowStyle Normal
-          Start-Sleep -Seconds 3
-          Add-Type @"
-          using System;
-          using System.Runtime.InteropServices;
-          public class W2 {
-            [DllImport("user32.dll")] public static extern bool SetForegroundWindow(IntPtr h);
-            [DllImport("user32.dll")] public static extern bool ShowWindow(IntPtr h, int c);
-            [DllImport("user32.dll")] public static extern bool GetWindowRect(IntPtr h, out RECT r);
-            public struct RECT { public int Left, Top, Right, Bottom; }
-          }
-          "@
+          $rec = Join-Path $wd "rec"
+          if (Test-Path $rec) { Remove-Item $rec -Recurse -Force }
+          New-Item -ItemType Directory -Force -Path $rec | Out-Null
+          $cs = 'using System; using System.Runtime.InteropServices; public class W3 { [DllImport("user32.dll")] public static extern bool SetForegroundWindow(IntPtr h); [DllImport("user32.dll")] public static extern bool ShowWindow(IntPtr h, int c); [DllImport("user32.dll")] public static extern void keybd_event(byte b, byte s, uint f, UIntPtr e); }'
+          Add-Type -TypeDefinition $cs
+          # ٦٠٠ فريم من الريندرر نفسه (--record) = ١٠ ثواني على ٦٠، مش تصوير شاشة
+          $p = Start-Process -FilePath $exe.FullName -ArgumentList '--demo','--record',$rec,'--frames','600' -WorkingDirectory $wd -PassThru -WindowStyle Normal -RedirectStandardOutput out\game.log
+          Start-Sleep -Seconds 2
           $proc = Get-Process | Where-Object { $_.MainWindowTitle -like '*RTS*' } | Select-Object -First 1
-          if ($proc) {
-            [W2]::ShowWindow($proc.MainWindowHandle, 9) | Out-Null
-            [W2]::SetForegroundWindow($proc.MainWindowHandle) | Out-Null
-            Start-Sleep -Milliseconds 800
-            $r = New-Object W2+RECT
-            [W2]::GetWindowRect($proc.MainWindowHandle, [ref]$r) | Out-Null
-            $w = $r.Right - $r.Left; $h = $r.Bottom - $r.Top
-            $w = $w - ($w % 2); $h = $h - ($h % 2)
-            "video rect: $($r.Left),$($r.Top) ${w}x${h} (even)"
-            $ff = (Get-Command ffmpeg -ErrorAction SilentlyContinue).Source
-            if (-not $ff) {
-              "ffmpeg not on PATH — installing"
-              choco install ffmpeg -y --no-progress | Select-Object -Last 3
-              $ff = "C:\ProgramData\chocolatey\bin\ffmpeg.exe"
-            }
-            "ffmpeg: $ff"
-            # 40 لقطة على ١٠ ثواني (كل ٢٥٠ مللي) وبعدين نحوّلها فيديو — أضمن من تسجيل مباشر
-            New-Item -ItemType Directory -Force -Path out\frames | Out-Null
-            for ($i=0; $i -lt 40; $i++) {
-              $bm = New-Object System.Drawing.Bitmap $w, $h
-              $gg = [System.Drawing.Graphics]::FromImage($bm)
-              $gg.CopyFromScreen($r.Left, $r.Top, 0, 0, (New-Object System.Drawing.Size $w, $h))
-              $bm.Save((Join-Path $PWD ("out\frames\f{0:D2}.png" -f $i)), [System.Drawing.Imaging.ImageFormat]::Png)
-              $bm.Dispose(); $gg.Dispose()
-              Start-Sleep -Milliseconds 250
-            }
-            "frames: " + (Get-ChildItem out\frames).Count
-            & $ff -y -framerate 4 -i out\frames\f%02d.png -c:v mpeg4 -q:v 4 -pix_fmt yuv420p -movflags +faststart out\game.mp4 2>&1 | Select-Object -Last 3
-            $vsz = 0; if (Test-Path out\game.mp4) { $vsz = (Get-Item out\game.mp4).Length }
-            "video bytes: $vsz"
-            Start-Sleep -Seconds 1
-            if (-not $p.HasExited) { try { Stop-Process -Id $p.Id -Force } catch {} }
-          } else { "NO WINDOW FOR VIDEO" }
+          if ($proc) { [W3]::ShowWindow($proc.MainWindowHandle,9)|Out-Null; [W3]::SetForegroundWindow($proc.MainWindowHandle)|Out-Null }
+          Start-Sleep -Milliseconds 500
+          # تحريك الكاميرا بالأسهم: يمين ← تحت ← شمال ← فوق (كل اتجاه ثانية ونص)
+          $VK = @{ LEFT=0x25; UP=0x26; RIGHT=0x27; DOWN=0x28 }
+          $seq = @('RIGHT','DOWN','LEFT','UP')
+          $i = 0
+          while (-not $p.HasExited -and $i -lt 12) {
+            $k = [byte]$VK[$seq[$i % 4]]
+            [W3]::keybd_event($k, 0, 0, [UIntPtr]::Zero)
+            Start-Sleep -Milliseconds 1500
+            [W3]::keybd_event($k, 0, 2, [UIntPtr]::Zero)
+            "pan $($seq[$i % 4])"
+            $i++
+          }
+          $p.WaitForExit(60000) | Out-Null
+          if (-not $p.HasExited) { try { Stop-Process -Id $p.Id -Force } catch {} }
+          "game output:"; Get-Content out\game.log -ErrorAction SilentlyContinue
+          $n = (Get-ChildItem $rec -Filter *.ppm).Count
+          "ppm frames: $n"
+          $fps = 60
+          $line = Get-Content out\game.log -ErrorAction SilentlyContinue | Select-String "fps"
+          if ($line) {
+            $m = [regex]::Match($line.ToString(), '\(([0-9.]+) fps\)')
+            if ($m.Success) { $fps = [int][math]::Round([double]$m.Groups[1].Value); if ($fps -gt 60) { $fps = 60 }; if ($fps -lt 5) { $fps = 5 } }
+          }
+          "encoding at $fps fps"
+          $ff = (Get-Command ffmpeg -ErrorAction SilentlyContinue).Source
+          if (-not $ff) { choco install ffmpeg -y --no-progress | Select-Object -Last 3; $ff = "C:\ProgramData\chocolatey\bin\ffmpeg.exe" }
+          "ffmpeg: $ff"
+          & $ff -y -framerate $fps -i (Join-Path $rec "f%05d.ppm") -c:v mpeg4 -q:v 2 -pix_fmt yuv420p -movflags +faststart out\game.mp4 2>&1 | Select-Object -Last 3
+          "video bytes: " + (Get-Item out\game.mp4 -ErrorAction SilentlyContinue).Length
+          "video frames: $n at $fps fps"
 
       - uses: actions/upload-artifact@v4
         if: always()
@@ -138,6 +133,8 @@ jobs:
           name: win-build
           path: |
             out/wahat.exe
+            out/game.mp4
+            out/game.log
             out/shot.png
             out/shot2.png
             out/shot_full.png
